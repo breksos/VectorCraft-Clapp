@@ -1,0 +1,22 @@
+[package]
+name = "vectorcraft-agent"
+description = "The agent's command line for the VectorCraft window that the Clatch launcher runs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "vectorcraft-agent"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+# The connection file and the control client the window is reached through.
+craft = { workspace = true, features = ["automation", "control-agents"] }
+# The drawing, text, transform, preview and file tools the MCP server runs, here on the open window.
+vectorcraft-mcp = { workspace = true }
+serde_json = { workspace = true }
+base64 = "0.23"
