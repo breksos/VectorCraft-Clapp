@@ -1,0 +1,84 @@
+name: Clapp
+
+# Builds VectorCraft as a Clatch app (clapp/pack.ps1) for Windows x64, lints and tests the Clatch
+# code, smoke-tests the packaged agent CLI, and uploads the .clapp. Unsigned. Runs on every push to
+# main and by hand; there is no schedule.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clapp-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+
+jobs:
+  windows-x64:
+    name: windows-x64
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml pins the release; rustup installs it on first use.
+      - name: Install the pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup show active-toolchain
+          rustc -vV
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clapp-windows-x64
+          cache-on-failure: true
+
+      # The Clatch code is apps/vectorcraft/src/clatch.rs, its use in main.rs and app.rs, and the agent CLI.
+      - name: Lint the Clatch code
+        shell: pwsh
+        run: cargo clippy -p vectorcraft -p vectorcraft-agent --all-targets --locked -j 3 -- -D warnings
+
+      - name: Test the Clatch code
+        shell: pwsh
+        run: cargo test -p vectorcraft -p vectorcraft-agent --locked -j 3
+
+      - name: Build and pack the .clapp
+        id: pack
+        shell: pwsh
+        run: |
+          ./clapp/pack.ps1
+          $clapp = Get-ChildItem clapp/out -Filter *.clapp | Select-Object -First 1
+          if (-not $clapp) { throw 'no .clapp was made' }
+          "name=$($clapp.Name)" >> $env:GITHUB_OUTPUT
+          "path=$($clapp.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Smoke-test the packaged agent CLI
+        shell: pwsh
+        run: |
+          $pkg = 'clapp/pkg'
+          $manifest = Get-Content "$pkg/clatch.json" -Raw | ConvertFrom-Json
+          $cli = Join-Path $pkg "$($manifest.connector.cliBin).exe"
+          Write-Host "cliBin: $cli"
+          $help = (& $cli help | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw "$cli help exited with $LASTEXITCODE" }
+          Write-Host $help
+          # Every verb the manifest lets an agent be granted must be one the CLI documents.
+          $missing = $manifest.connector.commands.name | Where-Object { $help -notmatch "(?m)\b$([regex]::Escape($_))\b" }
+          if ($missing) { throw "the CLI help does not mention: $($missing -join ', ')" }
+          Get-ChildItem $pkg -Recurse -File | ForEach-Object { $_.FullName.Substring((Resolve-Path $pkg).Path.Length + 1) } | Sort-Object
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: ${{ steps.pack.outputs.name }}
+          path: ${{ steps.pack.outputs.path }}
+          if-no-files-found: error
+          compression-level: 0

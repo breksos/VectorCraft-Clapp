@@ -711,13 +711,7 @@ fn main() -> std::process::ExitCode {
     // before the update helper, the logger, fonts or any saved state, and `--version` is answered
     // here too.
     // Started by the Clatch launcher (`vectorcraft app`): connected before any other thread runs (`clatch::connect`).
-    let clatch = match clatch::connect(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
-        Ok(link) => link,
-        Err(error) => {
-            report_launch_profile_error(&error);
-            return std::process::ExitCode::FAILURE;
-        }
-    };
+    let Ok(clatch) = connect_clatch() else { return std::process::ExitCode::FAILURE };
     let Some(arguments) = prepare_launch() else { return std::process::ExitCode::SUCCESS };
     // Everything a clapp keeps lives in the folder the launcher gives it, never the installed app's.
     if let Err(error) = use_clatch_data_root(clatch.as_ref()) {
@@ -747,10 +741,7 @@ fn main() -> std::process::ExitCode {
         };
     let automation_args::AutomationArgs { read_roots, write_roots, .. } = roots_args;
     // After the arguments: the flags and `--version` win over a bad environment value.
-    let channel = match &clatch {
-        Some(link) => clatch_channel(link),
-        None => control_channel(&control, nightly),
-    };
+    let channel = launch_channel(clatch.as_ref(), &control, nightly);
     let (control_port, control_token) = channel.unwrap_or_else(|message| {
         eprintln!("vectorcraft: {message}");
         std::process::exit(1)
@@ -1381,6 +1372,19 @@ fn launch_arguments_for(nightly: bool, arguments: &[std::ffi::OsString], clatch:
         given.remove(0);
     }
     given
+}
+
+/// Connects to the Clatch launcher when it started this program; a failure is reported to the person.
+fn connect_clatch() -> Result<Option<clatch::Link>, ()> {
+    clatch::connect(&std::env::args_os().skip(1).collect::<Vec<_>>()).map_err(|error| report_launch_profile_error(&error))
+}
+
+/// The control channel: the launcher's when Clatch started this program, else the command line's.
+fn launch_channel(link: Option<&clatch::Link>, control: &automation_args::ControlArg, nightly: bool) -> Result<ControlChannel, String> {
+    match link {
+        Some(link) => clatch_channel(link),
+        None => control_channel(control, nightly),
+    }
 }
 
 /// The control channel the launcher asked for: its port and the token the agent tool shows.
