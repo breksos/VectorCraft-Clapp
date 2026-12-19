@@ -152,3 +152,29 @@ impl Link {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    /// A signal the app sends must be declared with the same id and type, or the launcher drops it; one declared and
+    /// never sent is a promise the agent waits on.
+    #[test]
+    fn the_signals_sent_are_the_signals_the_manifest_declares() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../clapp/clatch.json")).expect("clatch.json parses");
+        let declared = manifest["connector"]["signals"].as_array().expect("connector.signals");
+        let mut declared = declared.clone();
+        let mut sent: Vec<Value> = super::signals().iter().map(|signal| json!(signal)).collect();
+        declared.sort_by_key(|signal| signal["id"].to_string());
+        sent.sort_by_key(|signal| signal["id"].to_string());
+        assert_eq!(sent, declared);
+    }
+
+    /// The id the app registers under is the manifest's.
+    #[test]
+    fn the_app_registers_under_the_manifest_id() {
+        let manifest: Value = serde_json::from_str(include_str!("../../../clapp/clatch.json")).expect("clatch.json parses");
+        assert_eq!(manifest["id"], json!(super::APP_ID));
+        assert_eq!(manifest["launch"]["args"], json!([super::APP_MODE]));
+    }
+}
