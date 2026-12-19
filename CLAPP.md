@@ -16,7 +16,7 @@ Clatch ◀── control pipe: register, signals ── the window
 - `vectorcraft app` is the window Clatch launches (`apps/vectorcraft/src/clatch.rs`). Any launch that opens a window goes
   through Clatch's bootstrap: started by Clatch it connects before any other thread runs; started any other way it asks
   Clatch to start it and ends (and says so, and fails, if Clatch can't), never opening the plain app. `CLATCH_STANDALONE=1`
-  runs the window with no launcher for development, using `CLATCH_DATA_DIR` as its data folder when that is an absolute path.
+  runs the window with no launcher for development, only in a build made with `--features standalone` (shipped packages are not), using `CLATCH_DATA_DIR` as its data folder when that is an absolute path.
   `--version` and `--help` only print and need no Clatch; DWG conversion runs in a child copy of the program.
 - The launcher's shutdown request (and a dropped pipe) ends the window without a question: every unsaved document is
   first written to the recovery copies in the data folder, which the next start offers, and never over the person's own file.

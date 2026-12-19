@@ -45,9 +45,10 @@ fn opens_window(argv: &[std::ffi::OsString]) -> bool {
     !before_files.any(|a| a == "--version" || a == "--help" || a == "-h")
 }
 
-/// Whether the launcher's development hatch (`CLATCH_STANDALONE`) is on: the window runs with no launcher.
+/// Whether the launcher's development hatch (`CLATCH_STANDALONE`) is on and compiled in (the `standalone` feature, off in
+/// shipped builds): the window runs with no launcher.
 pub fn standalone() -> bool {
-    std::env::var_os("CLATCH_STANDALONE").is_some()
+    cfg!(feature = "standalone") && std::env::var_os("CLATCH_STANDALONE").is_some()
 }
 
 /// Whether Clatch looks after the app: it started it, or the development hatch stands in for it.

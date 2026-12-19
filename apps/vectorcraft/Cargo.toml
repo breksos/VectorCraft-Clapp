@@ -13,6 +13,9 @@ workspace = true
 default = ["wgpu", "accessibility"]
 wgpu = ["eframe/wgpu", "dep:winsafe"]
 accessibility = ["eframe/accesskit"]
+# The development hatch: `CLATCH_STANDALONE=1` runs the window with no Clatch launcher. Off by default, so shipped packages
+# never run bare (CLAPP.md).
+standalone = ["clapp-pipe/standalone"]
 
 [dependencies]
 vectorcraft-engine = { workspace = true, features = ["bundled-fonts", "heif"] }
