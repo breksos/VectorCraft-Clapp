@@ -24,7 +24,7 @@ jobs:
   windows-x64:
     name: windows-x64
     runs-on: windows-latest
-    timeout-minutes: 240
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v5
         with:
@@ -50,6 +50,13 @@ jobs:
       - name: Test the Clatch code
         shell: pwsh
         run: cargo test -p vectorcraft -p vectorcraft-agent --locked -j 3
+
+      # The tests of the clapp's changes inside the app's own crates, and that the development build compiles.
+      - name: Test the clapp's changes in the app
+        shell: bash
+        run: |
+          cargo test -p vectorcraft-ui-egui --lib --locked -j 3 -- unsaved updates_ui
+          cargo check -p vectorcraft --features standalone --locked -j 3
 
       - name: Build and pack the .clapp
         id: pack
