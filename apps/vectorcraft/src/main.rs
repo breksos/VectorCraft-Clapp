@@ -712,6 +712,8 @@ fn main() -> std::process::ExitCode {
     // here too.
     // Started by the Clatch launcher (`vectorcraft app`): connected before any other thread runs (`clatch::connect`).
     let Ok(clatch) = connect_clatch() else { return std::process::ExitCode::FAILURE };
+    // Clatch (or the standalone hatch) updates the app and serves its agents: its own updater and agent setup stay off.
+    let managed = clatch::managed(clatch.as_ref());
     let Some(arguments) = prepare_launch() else { return std::process::ExitCode::SUCCESS };
     // Everything a clapp keeps lives in the folder the launcher gives it, never the installed app's.
     if let Err(error) = use_clatch_data_root(clatch.as_ref()) {
@@ -733,7 +735,7 @@ fn main() -> std::process::ExitCode {
     let mut roots_args =
         automation_args::AutomationArgs::new(root_env("VECTORCRAFT_AUTOMATION_READ_ROOT"), root_env("VECTORCRAFT_AUTOMATION_WRITE_ROOT"));
     let mut presentation = presentation::Overrides::default();
-    let given = launch_arguments_for(nightly, &arguments, clatch.is_some());
+    let given = launch_arguments_for(nightly, &arguments);
     let CommandLine { files: command_line_files, in_window_menus, new_instance, safe_mode: safe_mode_flag } =
         match read_command_line(given.into_iter(), &mut control, &mut roots_args, &mut presentation) {
             Ok(command_line) => command_line,
@@ -1088,7 +1090,7 @@ fn main() -> std::process::ExitCode {
                 // A nightly is updated by the Launcher: it never checks for a stable release, which
                 // would install this program's own updater over the nightly build.
                 // Clatch updates what it installed.
-                app.set_startup_update_check(!nightly && clatch.is_none());
+                set_update_policy(&mut app, nightly, managed);
                 safe_mode::after_start(&mut app, stopped);
                 // Loads started later (a preference change, the end of Safe Mode) are waited for,
                 // after the launch's own.
@@ -1271,7 +1273,7 @@ fn main() -> std::process::ExitCode {
                 }
                 // Clatch's agents have the control channel above.
                 if !nightly
-                    && clatch.is_none()
+                    && !managed
                     && prefs_enabled()
                     && let Some(agents) = agents_link(&cc.egui_ctx, control_port, control_server.as_ref())
                 {
@@ -1362,21 +1364,32 @@ fn main() -> std::process::ExitCode {
 #[cfg(all(test, feature = "wgpu"))]
 mod tests;
 
-/// A clapp keeps everything in the folder the launcher gives it, never the installed app's.
+/// A clapp keeps everything in the folder the launcher gives it, never the installed app's; run standalone it uses
+/// `CLATCH_DATA_DIR` when that names a folder, else the app's own.
 fn use_clatch_data_root(link: Option<&clatch::Link>) -> Result<(), String> {
-    match link {
-        Some(link) => prefs_dir::profile::install_data_root(link.data_dir().to_path_buf()),
-        None => Ok(()),
+    match (link, clatch::standalone_data_dir()) {
+        (Some(link), _) => prefs_dir::profile::install_data_root(link.data_dir().to_path_buf()),
+        (None, Some(dir)) => prefs_dir::profile::install_data_root(dir),
+        (None, None) => Ok(()),
     }
 }
 
 /// The launch arguments; the launcher's own `app` word is not one of the person's.
-fn launch_arguments_for(nightly: bool, arguments: &[std::ffi::OsString], clatch: bool) -> Vec<String> {
+fn launch_arguments_for(nightly: bool, arguments: &[std::ffi::OsString]) -> Vec<String> {
     let mut given = launch_arguments(nightly, arguments);
-    if clatch && !given.is_empty() {
+    if given.first().is_some_and(|first| first == clatch::APP_MODE) {
         given.remove(0);
     }
     given
+}
+
+/// Who updates the app: a stable build checks at start; a nightly is updated by its Launcher, and under Clatch (or standalone)
+/// Clatch is, so neither checks for, offers or installs an upstream release.
+fn set_update_policy(app: &mut vectorcraft_ui_egui::VectorcraftApp, nightly: bool, managed: bool) {
+    app.set_startup_update_check(!nightly && !managed);
+    if managed {
+        app.leave_updates_to_clatch();
+    }
 }
 
 /// Connects to the Clatch launcher when it started this program; a failure is reported to the person.

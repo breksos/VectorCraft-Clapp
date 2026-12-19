@@ -123,6 +123,7 @@ impl VectorcraftApp {
             session,
             person: Default::default(),
             quit_asked: None,
+            launcher_quit: false,
             ui: UiState::default(),
             views,
             view_uids,
@@ -584,6 +585,10 @@ impl VectorcraftApp {
     /// copies are left behind.
     pub fn close_decision(&mut self) -> CloseDecision {
         unsaved::finish_pending(self);
+        // The launcher asked the app to end and its unsaved work is in recovery copies: nothing to ask.
+        if self.launcher_quit {
+            return CloseDecision::Close;
+        }
         if self.session.script_running() {
             dialogs::script_run::ask_to_close(self);
             return CloseDecision::Hold;
@@ -616,9 +621,10 @@ impl VectorcraftApp {
             self.status(format!("Internal error: {msg} (please report this bug)"));
         }
         self.tell_person(ctx);
-        // Once: while the person is asked about unsaved work, it isn't asked again.
+        // Once: while the person is asked about unsaved work, it isn't asked again. The launcher's request keeps the
+        // unsaved work in recovery copies and ends the app; only when it can't does the person decide.
         if self.quit_asked.as_ref().is_some_and(|asked| asked.swap(false, std::sync::atomic::Ordering::Relaxed))
-            && let Err(e) = self.run("app.quit", serde_json::json!({}))
+            && let Err(e) = unsaved::quit_for_launcher(self)
         {
             self.status(e);
         }

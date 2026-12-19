@@ -27,6 +27,9 @@ pub(crate) struct Runtime {
     updater: Option<Updater>,
     /// Whether this build may build an updater: false in a nightly.
     allowed: bool,
+    /// Clatch (or the standalone hatch) looks after updates: no check, download or install starts, and a manual
+    /// check says so ([`VectorcraftApp::leave_updates_to_clatch`]).
+    clatch_updates: bool,
     /// The passes left before the check at start begins: `None` while it is off (tests) or once it
     /// has begun. The desktop app turns it on.
     startup_wait: Option<u8>,
@@ -48,6 +51,7 @@ impl Runtime {
         Self {
             updater: None,
             allowed: app_updates_allowed_for(identity),
+            clatch_updates: false,
             startup_wait: None,
             drawn_frame: None,
             counted_frame: None,
@@ -78,6 +82,17 @@ impl Default for Runtime {
 }
 
 impl VectorcraftApp {
+    /// Clatch (or the standalone hatch) looks after updates: the app builds no updater, so no check, download or
+    /// install starts, and Check for Updates says where updates come from.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn leave_updates_to_clatch(&mut self) {
+        let rt = &mut self.updates_rt;
+        rt.clatch_updates = true;
+        rt.allowed = false;
+        rt.updater = None;
+        rt.startup_wait = None;
+    }
+
     /// Whether the app asks for a newer release when it starts (off until the desktop app turns it on).
     /// Turning it on again while the wait runs leaves the wait as it is, and once the check at
     /// start has begun, or a manual check took its place, it starts no other wait.
@@ -116,6 +131,7 @@ pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
     {
         let at_start = app.updates_rt.startup_wait.take().is_some();
         app.updates_rt.startup_done = true;
+        let clatch_updates = app.updates_rt.clatch_updates;
         let Some(updater) = app.updates_rt.updater() else {
             // A nightly's updates are the Launcher's: say so, rather than offer a stable release
             // that would install over the profile this build has to stay inside.
@@ -124,7 +140,7 @@ pub(crate) fn check(app: &mut VectorcraftApp) -> Result<Value, String> {
                 if !h.is_open::<HostedAlert>() {
                     h.open(HostedAlert::new(Alert::new(
                         tl!("VectorCraft Updates").to_string(),
-                        tl!("VectorCraft Nightly's updates come from ArtCraft Launcher.").to_string(),
+                        if clatch_updates { tl!("VectorCraft's updates come from Clatch.").to_string() } else { tl!("VectorCraft Nightly's updates come from ArtCraft Launcher.").to_string() },
                     )));
                 }
             });
@@ -678,6 +694,23 @@ mod tests {
         // Asked to check, it says who manages its updates instead of asking about a release.
         check(&mut app).unwrap();
         assert!(app.dialogs().unwrap().with(|h| h.is_open::<HostedAlert>()), "the check names ArtCraft Launcher");
+    }
+
+    /// Under Clatch (or standalone) no check starts at start-up or by hand: a stable build offers no upstream release.
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_clatch_app_never_checks_for_an_upstream_release() {
+        let mut app = app_with_saved_object();
+        app.set_startup_update_check(true);
+        app.leave_updates_to_clatch();
+        let ctx = crate::unsaved::ready_for_test(&mut app);
+        for _ in 0..(STARTUP_CHECK_PASSES * 2) {
+            tick(&mut app, &ctx);
+        }
+        assert!(app.updates_rt.startup_wait.is_none() && app.updates_rt.updater.is_none());
+        check(&mut app).unwrap();
+        assert!(app.dialogs().unwrap().with(|h| h.is_open::<HostedAlert>()), "the check says Clatch updates the app");
+        assert!(app.updates_rt.updater.is_none(), "a manual check built no updater");
     }
 
     #[test]

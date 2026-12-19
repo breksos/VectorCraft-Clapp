@@ -13,9 +13,16 @@ agent ── vectorcraft <verb> ─▶ control channel ┘
 Clatch ◀── control pipe: register, signals ── the window
 ```
 
-- `vectorcraft app` is the window Clatch launches (`apps/vectorcraft/src/clatch.rs`). It connects to the launcher before any
-  other thread runs, answers ping and shutdown (a shutdown closes the window the way the person would, asking about unsaved
-  work first), and keeps everything it writes in `CLATCH_DATA_DIR`.
+- `vectorcraft app` is the window Clatch launches (`apps/vectorcraft/src/clatch.rs`). Any launch that opens a window goes
+  through Clatch's bootstrap: started by Clatch it connects before any other thread runs; started any other way it asks
+  Clatch to start it and ends (and says so, and fails, if Clatch can't), never opening the plain app. `CLATCH_STANDALONE=1`
+  runs the window with no launcher for development, using `CLATCH_DATA_DIR` as its data folder when that is an absolute path.
+  `--version` and `--help` only print and need no Clatch; DWG conversion runs in a child copy of the program.
+- The launcher's shutdown request (and a dropped pipe) ends the window without a question: every unsaved document is
+  first written to the recovery copies in the data folder, which the next start offers, and never over the person's own file.
+  If the copies can't cover them all (no recovery folder, a write failed, a document too complex for Data Recovery, a
+  script running), the window asks as its own Quit does. The person closing the window is always asked.
+- It answers ping and keeps everything it writes in `CLATCH_DATA_DIR`.
 - `vectorcraft <verb>` is the agent's CLI (`apps/vectorcraft-agent`, `vectorcraft help` is its manual). It finds the window's
   control channel by the connection file in the data folder and runs each verb on the window's own session, so the
   person's canvas shows the change at once and an undo takes it back.

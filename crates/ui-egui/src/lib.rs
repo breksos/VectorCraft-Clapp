@@ -146,6 +146,9 @@ pub struct VectorcraftApp {
     person: person::Watch,
     /// The program that started the app wants it to end: set from any thread, asked as the window's own Quit asks.
     pub quit_asked: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The launcher's request to end was answered with the unsaved work kept in recovery copies: closing the window now
+    /// asks nothing ([`unsaved::quit_for_launcher`]).
+    pub launcher_quit: bool,
     pub ui: UiState,
     pub views: Vec<View>,
     /// The document ([`vectorcraft_engine::DocState::uid`]) each of `views` belonged to at the last

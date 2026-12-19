@@ -105,6 +105,41 @@ pub fn close_all(app: &mut VectorcraftApp, then: &str) -> Result<Value, String> 
     r
 }
 
+/// The launcher (Clatch) asks the app to end: every unsaved document is written to the recovery copies (in the data
+/// folder, offered at the next start; never over the person's own file), and the app ends without a question. Only when
+/// the copies can't cover every unsaved document (no recovery folder, a write failed, a document too complex for Data
+/// Recovery, a script running) does it ask as the window's own Quit does, so nothing is lost silently.
+pub fn quit_for_launcher(app: &mut VectorcraftApp) -> Result<Value, String> {
+    use vectorcraft_engine::cmd::recovery;
+    // The saves running in the background end first; a file dialog's sheet or a script run is the person's to answer.
+    if app.file_sheet_open() || app.session.script_running() || app.session.plugin_calls_open() {
+        return close_all(app, "quit");
+    }
+    finish_pending(app);
+    if !any_dirty(app) || !keep_unsaved_in_recovery(app) {
+        return close_all(app, "quit");
+    }
+    // The copies stay; the heartbeat goes, so the next start offers them at once.
+    recovery::leave(&mut app.session);
+    app.launcher_quit = true;
+    app.ui.status = "quit".into();
+    Ok(Value::Null)
+}
+
+/// Writes a recovery copy of every modified document, here and now → whether each of them has one of what it holds.
+fn keep_unsaved_in_recovery(app: &mut VectorcraftApp) -> bool {
+    use vectorcraft_engine::cmd::recovery;
+    let Some(store) = recovery::store(&app.session) else { return false };
+    let Ok((jobs, _)) = recovery::jobs(&mut app.session, &store) else { return false };
+    for job in jobs {
+        if job.write().is_err() {
+            return false;
+        }
+        job.finish(&mut app.session);
+    }
+    app.session.documents().iter().all(|d| !d.is_dirty() || recovery::has_current_copy(d))
+}
+
 /// Is any open document modified (the window's close button must ask first)?
 pub fn any_dirty(app: &VectorcraftApp) -> bool {
     app.session.documents().iter().any(|d| d.is_dirty())
@@ -711,5 +746,38 @@ mod tests {
                 assert_eq!(app.ui.status, "disk full");
             }
         }
+    }
+
+    /// Clatch's request to end keeps every unsaved document in recovery copies and ends without a question; the
+    /// documents themselves are not saved over anything.
+    #[test]
+    fn the_launchers_quit_keeps_unsaved_work_in_recovery_copies_and_asks_nothing() {
+        use std::sync::Arc;
+        use vectorcraft_engine::cmd::recovery::{MemoryStore, RecoveryStore};
+        let store = Arc::new(MemoryStore::default());
+        let mut app = VectorcraftApp::new(Session::new(), crate::Services { recovery_store: Some(store.clone()), ..Default::default() });
+        new_doc(&mut app, true);
+        new_doc(&mut app, true);
+        new_doc(&mut app, false);
+        let _ctx = ready_for_test(&mut app);
+        let copies = |store: &MemoryStore| store.list().unwrap().iter().filter(|n| n.ends_with(".vectorcraft")).count();
+        assert_eq!(copies(&store), 0);
+        assert_eq!(quit_for_launcher(&mut app), Ok(Value::Null));
+        assert_eq!(app.ui.status, "quit");
+        assert!(app.launcher_quit && app.closing.is_none() && !question_open(&app));
+        assert_eq!(copies(&store), 2, "one copy for each modified document");
+        // The window then closes without asking.
+        assert!(matches!(app.close_decision(), craft::ui::shell::embed::CloseDecision::Close));
+    }
+
+    /// With nowhere to keep copies the launcher's request is the window's own Quit: the person is asked.
+    #[test]
+    fn the_launchers_quit_asks_when_recovery_cannot_keep_the_work() {
+        let mut app = app();
+        new_doc(&mut app, true);
+        let _ctx = ready_for_test(&mut app);
+        assert_eq!(quit_for_launcher(&mut app), Ok(json!({ "pending": KIND })));
+        assert!(!app.launcher_quit && question_open(&app));
+        assert_ne!(app.ui.status, "quit");
     }
 }

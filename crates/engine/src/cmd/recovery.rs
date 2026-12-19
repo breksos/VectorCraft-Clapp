@@ -1143,13 +1143,18 @@ fn object_count(doc: &Document) -> usize {
     doc.layers.iter().map(|l| l.count()).sum()
 }
 
+/// Does document `st` have a recovery copy of exactly what it holds now?
+pub fn has_current_copy(st: &DocState) -> bool {
+    st.recovery.as_ref().is_some_and(|c| st.same_content(&c.doc))
+}
+
 /// Why document `st` gets no recovery copy now, if it doesn't: unchanged since its last copy (or
 /// never changed), or complex while the preference turns Data Recovery off for those.
 pub fn skip_reason(s: &Session, st: &DocState) -> Option<&'static str> {
     if !st.is_dirty() {
         return Some("no unsaved changes");
     }
-    if st.recovery.as_ref().is_some_and(|c| st.same_content(&c.doc)) {
+    if has_current_copy(st) {
         return Some("unchanged since its last recovery copy");
     }
     if s.prefs.recovery_off_for_complex && object_count(&st.doc) > COMPLEX_OBJECTS {
