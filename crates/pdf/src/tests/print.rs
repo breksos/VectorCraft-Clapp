@@ -377,6 +377,28 @@ fn copies_per_sheet_fill_the_page_in_a_grid() {
 }
 
 #[test]
+fn turned_copy_offsets_follow_page_axes_and_ignore_placement() {
+    let d = doc(144.0, 252.0, &[]);
+    let mut set =
+        settings(json!({"copiesPerSheet": true, "autoRotate": false, "transverse": true, "orientation": "portraitFlipped", "gutter": 1.49}));
+    let first = preview(&d, &set).unwrap();
+    set.placement.x = 200.01;
+    set.placement.y = -400.03;
+    let moved = preview(&d, &set).unwrap();
+    let (first, moved) = (&first.sheets[0], &moved.sheets[0]);
+    assert_ne!(first.copies, moved.copies, "placement moves every outline, including copies past the paper");
+    assert_eq!(first.copy_offsets, moved.copy_offsets);
+    assert_eq!(moved.copy_offsets.len(), moved.copies.len());
+    assert!(moved.copy_offsets.iter().any(|offset| offset[0] > 0.0));
+    assert!(moved.copy_offsets.iter().any(|offset| offset[1] < 0.0));
+    let origin = moved.copies[0];
+    for (offset, trim) in moved.copy_offsets.iter().zip(&moved.copies) {
+        assert!((offset[0] - (trim[0] - origin[0])).abs() < 1e-9);
+        assert!((offset[1] - (trim[1] - origin[1])).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn copies_per_sheet_is_off_by_default_and_off_prints_as_before() {
     let s = PrintSettings::default();
     assert_eq!((s.copies_per_sheet, s.gutter), (false, 0.0));
@@ -387,10 +409,10 @@ fn copies_per_sheet_is_off_by_default_and_off_prints_as_before() {
     let d = doc(144.0, 252.0, &[(Rect::new(0.0, 0.0, 144.0, 252.0), rgb(1.0, 0.0, 0.0))]);
     assert_eq!(job(&d, json!({})).bytes, job(&d, json!({"copiesPerSheet": false, "gutter": 36})).bytes);
     let pv = serde_json::to_value(preview(&d, &settings(json!({}))).unwrap()).unwrap();
-    assert!(pv["sheets"][0].get("copies").is_none(), "{pv}");
+    assert!(pv["sheets"][0].get("copies").is_none() && pv["sheets"][0].get("copyOffsets").is_none(), "{pv}");
     // Tiles print one artboard across pages: copies per sheet is left out.
     let pv = preview(&d, &settings(json!({"copiesPerSheet": true, "scaling": "tileFull"}))).unwrap();
-    assert!(pv.sheets[0].copies.is_empty() && pv.sheets[0].tile.is_some());
+    assert!(pv.sheets[0].copies.is_empty() && pv.sheets[0].copy_offsets.is_empty() && pv.sheets[0].tile.is_some());
 }
 
 #[test]
@@ -1196,6 +1218,33 @@ fn overprinting_type_leaves_the_inks_below_on_separations() {
 }
 
 #[test]
+fn composite_simulation_darkens_overprinting_character_fills_and_strokes() {
+    let yellow = Paint::solid(Color::cmyk(0.0, 0.0, 1.0, 0.0));
+    for (fill, stroke) in [(true, false), (false, true)] {
+        let style = vectorcraft_doc::CharStyle {
+            size: 48.0,
+            fill: if fill { yellow.clone() } else { Paint::None },
+            stroke: if stroke { yellow.clone() } else { Paint::None },
+            stroke_width: 4.0,
+            overprint_fill: fill,
+            overprint_stroke: stroke,
+            ..Default::default()
+        };
+        let text = vectorcraft_doc::TextObject::point(craft_geom::Point::new(20.0, 60.0), "Hi", style);
+        let d = over_cyan(vec![Node::new(vectorcraft_doc::NodeId(0), NodeKind::Text(Box::new(text)))]);
+        let discard = job(&d, json!({"advanced": {"overprints": "discard"}}));
+        assert!(!String::from_utf8_lossy(&discard.bytes).contains("/Darken"));
+        let simulate = job(&d, json!({"advanced": {"overprints": "simulate"}}));
+        let pdf = String::from_utf8_lossy(&simulate.bytes);
+        assert!(pdf.contains("/Darken"), "the composite simulates its overprinting character fill={fill} stroke={stroke}");
+        if fill {
+            // The PDF exporter embeds filled characters and draws their strokes as paths.
+            assert!(pdf.contains("/ToUnicode"), "the simulated character fill still carries live text");
+        }
+    }
+}
+
+#[test]
 fn a_type_objects_own_black_fill_overprints_on_separations() {
     // No character fill: the type object's own fill paints the characters.
     let style = vectorcraft_doc::CharStyle { fill: Paint::None, ..Default::default() };
@@ -1423,6 +1472,24 @@ fn a_freeform_gradients_points_separate_into_plates() {
     let drawn: Vec<u8> = plan.plates.iter().map(|p| render_region(p, Rect::new(0.0, 0.0, 50.0, 50.0), 1.0).over_white(25, 25)[0]).collect();
     for (plate, (v, ink)) in drawn.iter().zip([0.0, 0.6, 0.0, 0.0, 0.0]).enumerate() {
         assert!((f32::from(*v) - 255.0 * (1.0 - ink)).abs() <= 3.0, "plate {plate}: {drawn:?}");
+    }
+}
+
+#[test]
+fn preview_marks_follow_the_listed_sheet_when_printing_in_reverse() {
+    let mut d = Document::new(300.0, 100.0);
+    let mut second = artboard(2, 400.0);
+    second.rect = Rect::new(400.0, 0.0, 500.0, 300.0);
+    d.artboards.push(second);
+    for reverse in [false, true] {
+        let set = settings(json!({"media": "letter", "reverse": reverse, "marks": {"trim": true}}));
+        let preview = crate::print::preview(&d, &set).unwrap();
+        let [first, second] = &preview.sheets[..] else { panic!("expected two sheets") };
+        assert_ne!(first.orientation, second.orientation);
+        for (index, sheet) in [first, second].into_iter().enumerate() {
+            let marks = crate::print::preview_marks(&d, &set, index).unwrap().expect("trim marks for the listed sheet");
+            assert_eq!((marks.paper.width(), marks.paper.height()), (sheet.width, sheet.height), "sheet {index}, reverse={reverse}");
+        }
     }
 }
 
