@@ -2,3 +2,6 @@
 crates/cad/tests/data/*.dxf -text
 # `cargo xtask ui-commands --check` compares this file byte for byte with rustfmt's output (LF line endings).
 crates/mcp/src/ui_catalog.rs -text
+
+# The macOS pack script runs on a Mac runner: LF, whatever the checkout machine.
+clapp/*.sh text eol=lf
