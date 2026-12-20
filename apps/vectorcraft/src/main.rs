@@ -1392,9 +1392,27 @@ fn set_update_policy(app: &mut vectorcraft_ui_egui::VectorcraftApp, nightly: boo
     }
 }
 
-/// Connects to the Clatch launcher when it started this program; a failure is reported to the person.
+/// Connects to the Clatch launcher when it started this program; a failure is reported to the person. A wrong command line
+/// is reported first: it opens no window, so it needs no launcher, and handing it over would hide the mistake.
 fn connect_clatch() -> Result<Option<clatch::Link>, ()> {
-    clatch::connect(&std::env::args_os().skip(1).collect::<Vec<_>>()).map_err(|error| report_launch_profile_error(&error))
+    let argv: Vec<_> = std::env::args_os().skip(1).collect();
+    if build_flavor::COMPILED == build_flavor::BuildFlavor::Stable && clatch::opens_window(&argv) {
+        check_command_line(argv.first().is_some_and(|first| first == clatch::APP_MODE))?;
+    }
+    clatch::connect(&argv).map_err(|error| report_launch_profile_error(&error))
+}
+
+/// Reads the command line only for its mistakes, which it prints; `main` reads it again for its values. Started by Clatch
+/// (`by_clatch`), the control channel is the launcher's, so the environment's port isn't looked at.
+fn check_command_line(by_clatch: bool) -> Result<(), ()> {
+    let mut control = automation_args::ControlArg::default();
+    let mut roots = automation_args::AutomationArgs::new(None, None);
+    let mut presentation = presentation::Overrides::default();
+    read_command_line(launch_arguments_for(false, &[]).into_iter(), &mut control, &mut roots, &mut presentation).map_err(drop)?;
+    if by_clatch {
+        return Ok(());
+    }
+    ControlOptions::resolve(control.options(), &EnvNames::for_app("VECTORCRAFT")).map(drop).map_err(|error| eprintln!("vectorcraft: {error}"))
 }
 
 /// The control channel: the launcher's when Clatch started this program, else the command line's.

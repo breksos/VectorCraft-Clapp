@@ -40,7 +40,7 @@ pub struct Link {
 
 /// Whether `argv` (the program's arguments, without its name) opens the window. `--version` and `--help` only print,
 /// and need no launcher; anything else (a file to open, `app`, no argument) is the window.
-fn opens_window(argv: &[std::ffi::OsString]) -> bool {
+pub fn opens_window(argv: &[std::ffi::OsString]) -> bool {
     let mut before_files = argv.iter().take_while(|a| *a != "--");
     !before_files.any(|a| a == "--version" || a == "--help" || a == "-h")
 }
